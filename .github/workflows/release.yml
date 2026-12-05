@@ -1,0 +1,80 @@
+# Compila ClaudioUI para Windows en GitHub y crea una Release en borrador con el instalador y el .zip portable.
+# Se dispara al subir una etiqueta v* (por ejemplo v2026.12.05). Solo usa el GITHUB_TOKEN automático.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Dependencias de compilación
+        run: |
+          python -m venv venv
+          venv\Scripts\python.exe -m pip install --disable-pip-version-check -q -r src\requirements.txt pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10
+
+      - name: Kit de Claudio (golosw/Claudio, versión de KIT_VERSION)
+        run: |
+          $kit = (Get-Content KIT_VERSION -Raw).Trim()
+          if ($kit -notmatch '^v\d+(\.\d+)*$') { throw "KIT_VERSION no válido: $kit" }
+          $zip = Join-Path $env:RUNNER_TEMP 'kit.zip'
+          Invoke-WebRequest "https://codeload.github.com/golosw/Claudio/zip/refs/tags/$kit" -OutFile $zip
+          $tmp = Join-Path $env:RUNNER_TEMP 'kit'
+          Expand-Archive $zip $tmp
+          $raiz = Get-ChildItem $tmp -Directory | Select-Object -First 1
+          $destino = "src\descargas\kit\$kit"
+          New-Item -ItemType Directory (Split-Path $destino) -Force | Out-Null
+          Move-Item $raiz.FullName $destino
+          if (-not (Test-Path "$destino\promptinicial.md")) { throw "El kit $kit no trae promptinicial.md" }
+          "KIT=$kit" | Out-File $env:GITHUB_ENV -Append
+
+      - name: NSIS
+        run: |
+          $mk = @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:ProgramFiles\NSIS\makensis.exe") | Where-Object { Test-Path $_ }
+          if (-not $mk -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress }
+
+      - name: Compilar exe e instalador
+        run: |
+          $repo = (Get-Location).Path   # compilar_exe.ps1 cambia de carpeta: rutas absolutas desde aquí
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          & "$repo\src\compilar_exe.ps1" -Version $version -Venv "$repo\venv"
+          if (-not (Test-Path "$repo\src\compilar.fin")) { throw 'La compilación no dejó compilar.fin' }
+          "VERSION=$version" | Out-File $env:GITHUB_ENV -Append
+
+      - name: Empaquetar
+        run: |
+          New-Item -ItemType Directory salida | Out-Null
+          Copy-Item "src\dist\Claudio-instalador-$env:VERSION.exe" salida\
+          Compress-Archive src\dist\ClaudioUI "salida\ClaudioUI-$env:VERSION-portable.zip"
+          Get-ChildItem salida | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
+            Set-Content salida\SHA256SUMS.txt -Encoding utf8
+          Get-Content salida\SHA256SUMS.txt
+
+      - name: Release en borrador
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notas = @"
+          ClaudioUI para Windows $env:VERSION, con el kit de Claudio $env:KIT (golosw/Claudio).
+
+          - **Claudio-instalador-$env:VERSION.exe**: instalador por usuario (sin administrador). Instala ClaudioUI, Claude Code (descarga oficial verificada) y el kit.
+          - **ClaudioUI-$env:VERSION-portable.zip**: solo la interfaz, sin instalador.
+          - **SHA256SUMS.txt**: sumas de comprobación.
+
+          El programa no está firmado: Windows SmartScreen avisará la primera vez (ver README).
+          "@
+          gh release create '${{ github.ref_name }}' --draft --title "ClaudioUI $env:VERSION (kit $env:KIT)" --notes $notas (Get-ChildItem salida).FullName

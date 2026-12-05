@@ -1,0 +1,12 @@
+venv/
+build/
+dist/
+__pycache__/
+*.pyc
+*.spec
+*.log
+compilar.fin
+src/descargas/
+salida/
+.env
+.env.*

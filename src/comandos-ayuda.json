@@ -1,0 +1,42 @@
+{
+  "_nota": "Ayuda de los comandos del desplegable «/». La lista real de comandos la da el CLI (slash_commands del init); esto solo añade la ayuda en español. 'interfaz' = los resuelve la propia interfaz (no se envían a Claude). 'ocultar' = no se ofrecen porque en esta interfaz no tienen efecto (cada mensaje es un proceso nuevo) o están retirados.",
+  "interfaz": {
+    "model": {
+      "desc": "Cambia el modelo de esta conversación desde el siguiente mensaje. Es lo mismo que el selector de modelo junto al cuadro de texto.",
+      "uso": "/model <modelo>",
+      "ejemplos": ["/model fable", "/model sonnet", "/model opus", "/model haiku"],
+      "args": "modelos"
+    },
+    "clear": {
+      "desc": "Empieza una conversación nueva. La actual no se borra: sigue en la lista de conversaciones.",
+      "uso": "/clear",
+      "ejemplos": ["/clear"]
+    },
+    "rename": {
+      "desc": "Cambia el título de la conversación actual.",
+      "uso": "/rename <título>",
+      "ejemplos": ["/rename Presupuesto de la cocina"]
+    }
+  },
+  "cli": {
+    "context": {"desc": "Muestra cuánto contexto ocupa la conversación y en qué (sistema, herramientas, memoria, mensajes). No gasta llamadas al modelo.", "uso": "/context", "ejemplos": ["/context"]},
+    "compact": {"desc": "Resume la conversación para liberar contexto y seguir en ella. Admite instrucciones sobre qué conservar.", "uso": "/compact [instrucciones]", "ejemplos": ["/compact", "/compact conserva las decisiones y los archivos tocados"]},
+    "usage": {"desc": "Consumo de la suscripción: sesión actual y semana, con la hora a la que se reinician.", "uso": "/usage", "ejemplos": ["/usage"]},
+    "config": {"desc": "Cambia ajustes de Claude Code. Sin argumentos lista las claves disponibles.", "uso": "/config clave=valor [clave=valor …]", "ejemplos": ["/config", "/config autoCompact=true"]},
+    "mcp": {"desc": "Estado de los servidores MCP configurados; permite reconectarlos, activarlos o desactivarlos.", "uso": "/mcp [reconnect|enable|disable [<servidor>|all]]", "ejemplos": ["/mcp", "/mcp reconnect"]},
+    "output-style": {"desc": "Muestra o cambia el estilo de respuesta de Claude Code.", "uso": "/output-style [estilo]", "ejemplos": ["/output-style"]},
+    "advisor": {"desc": "Activa un modelo consejero que revisa el trabajo, o lo apaga.", "uso": "/advisor <fable|opus|sonnet|off>", "ejemplos": ["/advisor", "/advisor off"]},
+    "list-agents": {"desc": "Lista las sesiones de Claude abiertas en esta máquina a las que se puede enviar mensajes.", "uso": "/list-agents", "ejemplos": ["/list-agents"]},
+    "init": {"desc": "Analiza el proyecto y crea un CLAUDE.md con su documentación (usa el modelo y escribe un archivo).", "uso": "/init", "ejemplos": ["/init"]},
+    "code-review": {"desc": "Revisa el diff actual, un PR, una rama o una ruta en busca de fallos. Niveles low/medium (pocos hallazgos, seguros) a high/max (más cobertura). «ultra» lanza una revisión en la nube de pago. --fix aplica las correcciones.", "uso": "/code-review [nivel] [PR|rama|ruta] [--fix]", "ejemplos": ["/code-review", "/code-review high", "/code-review medium src/ --fix"]},
+    "security-review": {"desc": "Revisión de seguridad de los cambios pendientes de la rama actual.", "uso": "/security-review", "ejemplos": ["/security-review"]},
+    "simplify": {"desc": "Revisa el código cambiado buscando reutilización, simplificación y eficiencia, y aplica las mejoras. No busca fallos (para eso, /code-review).", "uso": "/simplify", "ejemplos": ["/simplify"]},
+    "run": {"desc": "Arranca la aplicación del proyecto para ver un cambio funcionando de verdad (o hacer una captura).", "uso": "/run [qué comprobar]", "ejemplos": ["/run", "/run comprueba que el formulario de alta guarda"]},
+    "update-config": {"desc": "Configura Claude Code por settings.json: permisos, variables de entorno y hooks («cada vez que…», «antes de…»).", "uso": "/update-config <qué quieres>", "ejemplos": ["/update-config permite los comandos npm", "/update-config cuando termines, avísame con un sonido"]},
+    "fewer-permission-prompts": {"desc": "Revisa tus sesiones anteriores y añade al proyecto permisos para los comandos de solo lectura más usados, para que pregunte menos.", "uso": "/fewer-permission-prompts", "ejemplos": ["/fewer-permission-prompts"]},
+    "schedule": {"desc": "Crea, cambia, lista o ejecuta agentes programados en la nube (rutinas con horario o de una sola vez).", "uso": "/schedule <qué y cuándo>", "ejemplos": ["/schedule cada lunes a las 9 resume mis PRs abiertos", "/schedule lista"]},
+    "claude-api": {"desc": "Referencia de la API de Claude y el SDK de Anthropic: modelos, precios, streaming, herramientas, caché.", "uso": "/claude-api <pregunta>", "ejemplos": ["/claude-api ¿cómo activo el caché de prompts en Python?"]},
+    "dataviz": {"desc": "Guía para hacer gráficas y paneles coherentes y accesibles (colores, tipos de gráfica, ejes, leyendas).", "uso": "/dataviz <qué gráfica>", "ejemplos": ["/dataviz gráfica de consumo eléctrico por mes"]}
+  },
+  "ocultar": ["agents", "effort", "fast", "heapdump", "reload-plugins", "reload-skills", "loop", "ultrareview"]
+}
