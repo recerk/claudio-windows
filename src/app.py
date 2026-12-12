@@ -20,11 +20,13 @@ from pathlib import Path
 
 import psutil
 from fastapi import FastAPI, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from autoactualizar import comun as actualizar
 import cuentas
+import acceso_lan
+import telegram_bot
 
 WIN = sys.platform == "win32"
 AJUSTES_DEF_RAIZ = str(Path.home() / ("Claudio" if WIN else "Proyectos"))
@@ -45,6 +47,9 @@ for _d in (CONV_DIR, ADJUNTOS, DATOS / "remoto", Path(AJUSTES_DEF_RAIZ)):  # una
     _d.mkdir(parents=True, exist_ok=True)
 PUERTO = int(os.environ.get("CLAUDIO_PUERTO", "8765"))
 HOSTS_OK = {f"127.0.0.1:{PUERTO}", f"localhost:{PUERTO}"}
+# M11: acceso desde la red local. Lo que escucha el proceso se fija al arrancar (cambiarlo pide reiniciar).
+ACCESO = acceso_lan.Acceso(DATOS, PUERTO)
+ESCUCHA_LAN = ACCESO.escucha_lan
 
 AJUSTES_DEF = {
     "raiz": AJUSTES_DEF_RAIZ,
@@ -89,7 +94,9 @@ PROMPT_UI = """Estás respondiendo dentro de {nombre}, una interfaz gráfica de 
    "series": [{"nombre": "...", "datos": [...]}],
    "destacados": [{"indice": 3, "serie": 0, "color": "rojo"|"verde", "nombre": "Anomalía"}]}
   La interfaz lo dibuja; no generes imágenes de gráficas salvo que te lo pidan.
-- Los archivos que crees o edites se adjuntan solos como tarjeta descargable.
+- Los archivos que crees o edites en Escritorio, Documentos o Descargas se adjuntan solos como tarjeta
+  descargable; los de la carpeta de proyectos no. Lo que el usuario pida para descargar o abrir, guárdalo en una
+  de esas tres carpetas (por defecto, Descargas).
 - No hay terminal interactiva: si necesitas una decisión, pregúntala en texto."""
 
 
@@ -116,7 +123,49 @@ def dentro(ruta: Path, base: Path) -> bool:
         return False
 
 
-def mtimes_de(base: Path) -> dict:
+def carpetas_usuario() -> list:
+    """Escritorio, Documentos y Descargas reales: en Windows por SHGetKnownFolderPath, porque pueden estar
+    redirigidas a OneDrive. Solo las que existen."""
+    if WIN:
+        import ctypes
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("d1", wintypes.DWORD), ("d2", wintypes.WORD), ("d3", wintypes.WORD), ("d4", ctypes.c_ubyte * 8)]
+
+        def conocida(texto):
+            u = uuid.UUID(texto)
+            g = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+            p = ctypes.c_wchar_p()
+            r = ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(p))
+            if r != 0:
+                raise OSError(f"SHGetKnownFolderPath({texto}) devolvió {r:#x}")
+            try:
+                return Path(p.value)
+            finally:
+                ctypes.windll.ole32.CoTaskMemFree(p)
+
+        rutas = [conocida("B4BFCC3A-DB2C-424C-B029-7FE99A87C641"),   # Escritorio
+                 conocida("FDD39AD0-238F-46AF-ADB4-6C85480369C7"),   # Documentos
+                 conocida("374DE290-123F-4565-9164-39C4925E467B")]   # Descargas
+    else:
+        rutas = [Path.home() / n for n in ("Escritorio", "Documentos", "Descargas")]
+    return [p.resolve() for p in rutas if p.is_dir()]
+
+
+def carpetas_tarjeta() -> tuple:
+    """(carpetas vigiladas, carpeta excluida): los archivos de la carpeta de proyectos son trabajo interno."""
+    return carpetas_usuario() + [ADJUNTOS], raiz()
+
+
+def es_de_tarjeta(ruta: str, vigiladas, excluida) -> bool:
+    p = Path(ruta)
+    if dentro(p, ADJUNTOS):
+        return True
+    return not dentro(p, excluida) and any(dentro(p, b) for b in vigiladas)
+
+
+def mtimes_de(base: Path, excluir: Path = None) -> dict:
     """{ruta: mtime} de los archivos bajo base, para detectar los que crea Bash (ffmpeg, dot, convert...): Write/Edit
     traen file_path, Bash no. Salta entornos, cachés y .git (`OCULTOS_RECORRIDO`) y el `datos/` de esta interfaz (lo
     escribe ella misma en cada turno); los `datos/` de los proyectos sí se vigilan."""
@@ -125,7 +174,8 @@ def mtimes_de(base: Path) -> dict:
     res = {}
     for carpeta, subcarpetas, archivos in os.walk(base):
         subcarpetas[:] = [s for s in subcarpetas if s not in OCULTOS_RECORRIDO
-                          and os.path.join(carpeta, s) != str(DATOS)]
+                          and os.path.join(carpeta, s) != str(DATOS)
+                          and not (excluir and os.path.normcase(os.path.join(carpeta, s)) == os.path.normcase(str(excluir)))]
         for a in archivos:
             ruta = os.path.join(carpeta, a)
             try:
@@ -224,11 +274,23 @@ ACTIVIDAD = {"ultima": time.time(), "ws": 0}
 
 @app.middleware("http")
 async def solo_local(request: Request, call_next):
-    host = request.headers.get("host", "")
-    origen = request.headers.get("origin")
-    if host not in HOSTS_OK or (origen and origen.split("//", 1)[-1] not in HOSTS_OK):
+    """Loopback (IP y Host) entra sin más; desde la red (M11) hace falta Host de la lista, Origin = Host, IP no
+    bloqueada y sesión. Sin sesión solo se sirve la pantalla de entrada."""
+    ip = request.client.host if request.client else ""
+    exigir = request.method not in ("GET", "HEAD", "OPTIONS") and not acceso_lan.es_loopback(ip)
+    v = ACCESO.evaluar(ip, request.headers.get("host"), request.headers.get("origin"),
+                       request.cookies.get(acceso_lan.COOKIE), exigir)
+    if v == 403:
         return PlainTextResponse("Acceso denegado", status_code=403)
-    ACTIVIDAD["ultima"] = time.time()
+    request.state.local = v == "local"
+    ruta = request.url.path
+    if v == "anonimo" and ruta not in acceso_lan.RUTAS_PUBLICAS:
+        if ruta.startswith(("/api/", "/grafo/", "/ws/")):
+            return JSONResponse({"detail": "Falta iniciar sesión"}, status_code=401)
+        return HTMLResponse(acceso_lan.pagina_entrada(nombre_asistente(), ACCESO.configurado()), status_code=401,
+                            headers={"Content-Security-Policy": acceso_lan.CSP_ENTRADA, "Cache-Control": "no-store"})
+    if v != "anonimo":
+        ACTIVIDAD["ultima"] = time.time()
     resp = await call_next(request)
     # Sin esto la ventana reutiliza app.js/estilo.css viejos tras una actualización
     # (caché heurística por Last-Modified); no-cache obliga a revalidar (304 si no cambió).
@@ -947,10 +1009,20 @@ ARRANQUE = uuid.uuid4().hex  # cambia en cada arranque del servidor: la interfaz
 
 
 def version_instalacion():
-    """Marca del kit en el CLAUDE.md global («<!-- prompt-inicial v2.5 · 2026-10-02 -->»); None si no la hay."""
+    """Versión del kit instalada, leída en cada consulta: primero la línea «- Kit: vX.Y …» de
+    ~/.claude/instalacion-claudio.md (la escribe la skill actualizar), y si no la hay, la marca del CLAUDE.md global
+    («<!-- prompt-inicial v2.5 · 2026-10-02 -->»). None si no hay ninguna."""
     f = Path.home() / ".claude" / "CLAUDE.md"
     m = re.search(r"<!-- prompt-inicial (v[\d.]+) · ([\d-]+) -->", f.read_text(encoding="utf-8")) if f.exists() else None
-    return {"version": m.group(1), "fecha": m.group(2)} if m else None
+    marca = {"version": m.group(1), "fecha": m.group(2)} if m else None
+    inst = Path.home() / ".claude" / "instalacion-claudio.md"
+    k = re.search(r"^- Kit: (v[\d.]+)(.*)$", inst.read_text(encoding="utf-8"), re.M) if inst.exists() else None
+    if not k:
+        return marca
+    if marca and marca["version"] == k.group(1):
+        return marca
+    fecha = re.search(r"(\d{4}-\d{2}-\d{2})", k.group(2))
+    return {"version": k.group(1), "fecha": fecha.group(1) if fecha else None}
 
 
 @app.get("/api/actualizacion")
@@ -1456,8 +1528,14 @@ async def esperar_hueco(t: Turno):
 
 @app.websocket("/ws/chat")
 async def chat(ws: WebSocket):
-    if ws.headers.get("host") not in HOSTS_OK or (ws.headers.get("origin", "").split("//", 1)[-1] not in HOSTS_OK):
+    v = ACCESO.evaluar(ws.client.host if ws.client else "", ws.headers.get("host"), ws.headers.get("origin"),
+                       ws.cookies.get(acceso_lan.COOKIE), exigir_origen=True)
+    if v == 403:  # rechazo en el saludo: el navegador ve un 403, no llega a abrirse
         await ws.close(code=4403)
+        return
+    if v == "anonimo":  # se acepta solo para poder cerrar con 4401: la página lo ve y vuelve a la entrada
+        await ws.accept()
+        await ws.close(code=4401)
         return
     await ws.accept()
     ACTIVIDAD["ws"] += 1
@@ -1585,7 +1663,7 @@ async def ejecutar_turno(t: Turno, aj, prompt):
     resultado = None
     err = ""
     rel = lambda: 0.0
-    carpetas_vigiladas = (raiz(), ADJUNTOS)
+    carpetas_vigiladas, excluida = carpetas_tarjeta()
     archivos_antes = {}
     try:
         await esperar_hueco(t)
@@ -1604,7 +1682,7 @@ async def ejecutar_turno(t: Turno, aj, prompt):
         if c.get("session_id"):
             args += ["--resume", c["session_id"]]
         for b in carpetas_vigiladas:
-            archivos_antes.update(await asyncio.to_thread(mtimes_de, b))
+            archivos_antes.update(await asyncio.to_thread(mtimes_de, b, excluida))
         t.proc = proc = await asyncio.create_subprocess_exec(
             *args, cwd=str(raiz()), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE, limit=16 * 1024 * 1024, **KW_PROC)
@@ -1743,10 +1821,11 @@ async def ejecutar_turno(t: Turno, aj, prompt):
         if proc is not None:
             # Archivos nuevos o cambiados durante el turno, aunque los creara Bash (tarjeta descargable).
             for b in carpetas_vigiladas:
-                for ruta, mtime in (await asyncio.to_thread(mtimes_de, b)).items():
+                for ruta, mtime in (await asyncio.to_thread(mtimes_de, b, excluida)).items():
                     if ruta not in resp["archivos"] and archivos_antes.get(ruta) != mtime:
                         resp["archivos"].append(ruta)
-        resp["archivos"] = [a for a in resp["archivos"] if Path(a).is_file()]
+        resp["archivos"] = [a for a in resp["archivos"] if Path(a).is_file()
+                            and es_de_tarjeta(a, carpetas_vigiladas, excluida)]
         if resultado:
             resp["coste"] = resultado.get("total_cost_usd")
             resp["duracion"] = resultado.get("duration_ms")
@@ -1756,5 +1835,226 @@ async def ejecutar_turno(t: Turno, aj, prompt):
         difundir_estado()
         await avisar_hueco()
 
+
+# ---------- acceso desde la red local (M11) ----------
+
+def solo_equipo(request: Request):
+    if not getattr(request.state, "local", False):
+        raise HTTPException(403, "Esto solo se puede cambiar desde el propio equipo")
+
+
+@app.get("/acceso")
+def acceso_pagina(request: Request):
+    if request.state.local:
+        return RedirectResponse("/")
+    return HTMLResponse(acceso_lan.pagina_entrada(nombre_asistente(), ACCESO.configurado()),
+                        headers={"Content-Security-Policy": acceso_lan.CSP_ENTRADA, "Cache-Control": "no-store"})
+
+
+@app.post("/api/acceso/entrar")
+async def acceso_entrar(request: Request):
+    d = await request.json()
+    ip = request.client.host if request.client else ""
+    codigo, cookie, espera = await asyncio.to_thread(ACCESO.entrar, ip, d.get("usuario"), d.get("contrasena"))
+    if codigo == 429:
+        return JSONResponse({"detail": f"Demasiados intentos: espera {espera} s"}, status_code=429,
+                            headers={"Retry-After": str(espera)})
+    if codigo != 200:
+        motivo = "Falta configurar el acceso" if not ACCESO.configurado() else "Usuario o contraseña incorrectos"
+        return JSONResponse({"detail": motivo}, status_code=codigo)
+    r = JSONResponse({"ok": True})
+    r.set_cookie(acceso_lan.COOKIE, cookie, max_age=acceso_lan.MAX_EDAD, httponly=True, samesite="lax", path="/")
+    return r
+
+
+@app.post("/api/acceso/salir")
+def acceso_salir(request: Request):
+    ACCESO.cerrar_sesion(request.cookies.get(acceso_lan.COOKIE))
+    r = JSONResponse({"ok": True})
+    r.delete_cookie(acceso_lan.COOKIE, path="/")
+    return r
+
+
+@app.get("/api/acceso/yo")
+def acceso_yo(request: Request):
+    return {"local": request.state.local, "sesion": ACCESO.sesion_valida(request.cookies.get(acceso_lan.COOKIE))}
+
+
+@app.get("/api/acceso")
+def acceso_estado(request: Request):
+    solo_equipo(request)
+    return ACCESO.estado()
+
+
+@app.put("/api/acceso")
+async def acceso_guardar(request: Request):
+    solo_equipo(request)
+    d = await request.json()
+    try:
+        await asyncio.to_thread(ACCESO.guardar_ajustes, d)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return ACCESO.estado()
+
+
+@app.post("/api/acceso/ip")
+async def acceso_ip(request: Request):
+    solo_equipo(request)
+    d = await request.json()
+    try:
+        ACCESO.accion_ip(str(d.get("accion")), str(d.get("ip")))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return ACCESO.estado()
+
+
+@app.post("/api/acceso/cerrar-todas")
+def acceso_cerrar_todas(request: Request):
+    solo_equipo(request)
+    ACCESO.cerrar_todas()
+    return {"ok": True}
+
+
+# ---------- canal de mensajería: bot de Telegram (M12) ----------
+BUCLE = {"loop": None}
+
+
+class BotConexion:
+    """Hace de «página» para un turno lanzado desde el bot: del flujo de eventos solo le interesan el final,
+    los permisos (se aprueban en el equipo) y los errores."""
+
+    def __init__(self, chat_id):
+        self.chat_id, self.viva, self.avisados = chat_id, True, set()
+
+    def enviar(self, msg):
+        tipo = msg.get("tipo")
+        if tipo == "fin":
+            r = msg["mensaje"]
+            texto = r.get("texto") or ""
+            if r.get("estado") == "error":
+                texto = (texto + "\n\n" if texto else "") + f"Error: {r.get('error', '')}"
+            elif r.get("estado") == "parado":
+                texto = (texto + "\n\n" if texto else "") + "(Detenido)"
+            if r.get("archivos"):
+                texto += "\n\nArchivos (quedan en el equipo, no viajan por aquí):\n" + \
+                         "\n".join(f"- {a}" for a in r["archivos"])
+            BOT.encolar(self.chat_id, texto or "(respuesta vacía)")
+            self.viva = False
+        elif tipo == "permiso" and msg.get("id") not in self.avisados:
+            self.avisados.add(msg.get("id"))
+            BOT.encolar(self.chat_id, f"Esperando permiso en el equipo ({msg.get('herramienta', '')}).")
+        elif tipo == "error":
+            BOT.encolar(self.chat_id, msg.get("texto") or "Error")
+
+
+def turno_desde_bot(chat_id, conv, texto, modelo):
+    """Lo llama el hilo de sondeo: el turno corre en el bucle del servidor como uno de la página."""
+    if BUCLE["loop"] is None:
+        raise RuntimeError("El servidor aún no ha arrancado su bucle")
+    pet = {"conv": conv, "texto": texto, "modelo": modelo}
+    asyncio.run_coroutine_threadsafe(iniciar_turno(BotConexion(chat_id), pet), BUCLE["loop"]).result(timeout=30)
+
+
+BOT = telegram_bot.Telegram(DATOS, turno_desde_bot)
+
+
+@app.on_event("startup")
+async def arrancar_bot():
+    BUCLE["loop"] = asyncio.get_running_loop()
+    await asyncio.to_thread(BOT.iniciar)
+
+
+@app.on_event("shutdown")
+async def parar_bot():
+    await asyncio.to_thread(BOT.detener)
+
+
+def servicio_remoto() -> bool:
+    """M11 escuchando en la red o M12 en marcha: el lanzador no apaga el servidor aunque no haya ventana."""
+    return (ESCUCHA_LAN and ACCESO.cfg["activo"]) or BOT.vivos() > 0
+
+
+@app.get("/api/telegram")
+def telegram_estado(request: Request):
+    solo_equipo(request)
+    return BOT.estado()
+
+
+@app.put("/api/telegram")
+async def telegram_guardar(request: Request):
+    solo_equipo(request)
+    d = await request.json()
+    try:
+        recargado = await asyncio.to_thread(BOT.guardar_ajustes, d, {m["id"] for m in MODELOS})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {**BOT.estado(), "recargado": recargado}
+
+
+@app.post("/api/telegram/chat")
+async def telegram_chat(request: Request):
+    solo_equipo(request)
+    d = await request.json()
+    accion, cid = d.get("accion"), int(d.get("id"))
+    f = {"autorizar": BOT.autorizar, "rechazar": BOT.rechazar, "desautorizar": BOT.desautorizar}.get(accion)
+    if not f:
+        raise HTTPException(400, f"Acción desconocida: {accion}")
+    await asyncio.to_thread(f, cid)
+    return BOT.estado()
+
+
+@app.post("/api/telegram/prueba")
+async def telegram_prueba(request: Request):
+    solo_equipo(request)
+    try:
+        await asyncio.to_thread(BOT.prueba)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except telegram_bot.ErrorApi as e:
+        raise HTTPException(502, f"Telegram respondió {e}")
+    return {"ok": True}
+
+
+# ---------- grafo de memoria (M10) ----------
+# Se importa el módulo instalado por el kit (no va dentro del .exe): si no está, 404 y la página oculta el panel.
+GRAFO_PY = Path.home() / ".local" / "share" / "memoria-grafo" / "memoria_grafo.py"
+GRAFO_CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
+             "img-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+_grafo_mod = {"mtime": None, "mod": None}
+
+
+def modulo_grafo():
+    if not GRAFO_PY.is_file():
+        raise HTTPException(404, "El grafo de memoria (M10) no está instalado")
+    mt = GRAFO_PY.stat().st_mtime
+    if _grafo_mod["mtime"] != mt:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("memoria_grafo_ui", GRAFO_PY)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _grafo_mod.update(mtime=mt, mod=mod)
+    return _grafo_mod["mod"]
+
+
+@app.get("/grafo/")
+def grafo_pagina():
+    mod = modulo_grafo()
+    html = mod.HTML.replace("INCRUSTADO", "null")
+    return Response(html, media_type="text/html; charset=utf-8", headers={"Content-Security-Policy": GRAFO_CSP})
+
+
+@app.get("/grafo/datos.json")
+def grafo_datos():
+    import sqlite3
+    mod = modulo_grafo()
+    db = Path(mod.dbpath(mod.vault()))
+    if not db.is_file():
+        raise HTTPException(404, f"No existe el índice del grafo ({db}): ejecuta «memoria-grafo sync»")
+    con = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        datos = mod.datos_grafo(con)
+    finally:
+        con.close()
+    return JSONResponse(datos, headers={"Content-Security-Policy": GRAFO_CSP, "Cache-Control": "no-store"})
 
 app.mount("/", StaticFiles(directory=BASE / "static", html=True), name="static")

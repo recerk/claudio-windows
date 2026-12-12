@@ -1,5 +1,5 @@
 ; Instalador de Claudio para Windows: ClaudioUI + Claude Code (descarga oficial verificada) + kit de Claudio.
-; Por usuario, sin administrador. Compilar desde Linux:  makensis -DVERSION=AAAA.MM.DD -DKIT=v3.6 instalador/ClaudioUI.nsi
+; Por usuario, sin administrador. Compilar desde Linux:  makensis -DVERSION=AAAA.MM.DD -DKIT=v3.7 instalador/ClaudioUI.nsi
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -8,7 +8,7 @@ Unicode true
   !define VERSION "dev"
 !endif
 !ifndef KIT
-  !define KIT "v3.6"
+  !define KIT "v3.7"
 !endif
 !define NOMBRE "Claudio"
 !define CLAVE_DESINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClaudioUI"

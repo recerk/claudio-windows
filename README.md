@@ -6,7 +6,7 @@ A Windows desktop interface for golosw's **[Claudio](https://github.com/golosw/C
 
 The interface itself is in Spanish, like the kit.
 
-- **Bundled kit version:** v3.6 (see [`KIT_VERSION`](KIT_VERSION)).
+- **Bundled kit version:** v3.7 (see [`KIT_VERSION`](KIT_VERSION)).
 - **Parallel conversations:** several conversations can work at the same time, each with its own Claude Code process. You can set the limit in Settings ("Conversaciones en paralelo"); otherwise it is worked out from free memory.
 - The kit and Claude Code update from within the interface. The interface itself updates when you install a new release from this repository.
 

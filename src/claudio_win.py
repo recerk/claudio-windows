@@ -101,7 +101,7 @@ def main():
     os.environ["CLAUDIO_PUERTO"] = str(puerto)  # app.py lo lee al importarse (lista de Host permitidos)
     import uvicorn
     import app as claudio  # noqa: E402  (después de fijar el puerto)
-    servidor = uvicorn.Server(uvicorn.Config(claudio.app, host="127.0.0.1", port=puerto, log_config=None, log_level="warning"))
+    servidor = uvicorn.Server(uvicorn.Config(claudio.app, host="0.0.0.0" if claudio.ESCUCHA_LAN else "127.0.0.1", port=puerto, log_config=None, log_level="warning"))
     hilo = threading.Thread(target=servidor.run, daemon=True)
     hilo.start()
     for _ in range(150):
@@ -131,6 +131,9 @@ def main():
         if ventana is not None and ventana.poll() is None:
             continue
         if ventana_abierta(perfil):
+            continue
+        if claudio.servicio_remoto():  # M11/M12 activos: se usa desde la red o el bot aunque no haya ventana
+            claudio.ACTIVIDAD["ultima"] = ahora
             continue
         if claudio.chats_en_curso():  # una conversación sigue trabajando sin ventana: no se corta
             claudio.ACTIVIDAD["ultima"] = ahora

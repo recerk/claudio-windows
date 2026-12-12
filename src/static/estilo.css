@@ -446,3 +446,25 @@ input:not([type]), input[type=text], select, textarea { border: 1px solid var(--
 #lista-conv li .insignia.cola { background: transparent; border: 2px solid var(--borde); }
 @keyframes late { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { #lista-conv li .insignia.trabajando { animation: none; } }
+
+/* paneles plegables (v3.7) y grafo de memoria */
+.panel.plegable > .cab-panel { cursor: pointer; user-select: none; }
+.panel.plegable > .cab-panel::after { content: "▾"; color: var(--texto-2); margin-left: 6px; transition: transform .15s; }
+.panel.plegado > .cab-panel { padding-bottom: 2px; }
+.panel.plegado > .cab-panel::after { transform: rotate(-90deg); }
+.panel.plegado > :not(.cab-panel) { display: none !important; }
+.panel.plegado.crece { flex: 0 0 auto; }
+#grafo-mini-caja iframe { width: 100%; height: 170px; border: 0; border-radius: 8px; display: block; background: #14161a; }
+#grafo-completo { position: fixed; inset: 0; z-index: 100; background: #14161a; }
+#grafo-completo iframe { width: 100%; height: 100%; border: 0; display: block; }
+#grafo-cerrar { position: absolute; top: 10px; right: 14px; z-index: 1; display: flex; gap: 6px; align-items: center; }
+
+/* M11 acceso desde la red y M12 bot de Telegram */
+.remoto-titulo { margin-top: 28px; font-size: 16px; }
+.formulario .fila-check { flex-direction: row; align-items: center; gap: 8px; }
+.formulario input[type=password] { border: 1px solid var(--borde); border-radius: 8px; padding: 8px 10px; background: var(--tarjeta); }
+.fila-botones button:not(.primario) { border: 1px solid var(--borde); padding: 8px 14px; border-radius: 8px; }
+.tabla-remoto { border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+.tabla-remoto td, .tabla-remoto th { border-bottom: 1px solid var(--borde); padding: 4px 6px; text-align: left; vertical-align: top; }
+.tabla-remoto button, #tg-chats button { border: 1px solid var(--borde); border-radius: 6px; padding: 2px 8px; font-size: 12px; margin: 1px; }
+#tg-chats > div { display: flex; gap: 8px; align-items: center; margin: 4px 0; }

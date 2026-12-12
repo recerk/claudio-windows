@@ -32,6 +32,7 @@ async function api(ruta, opciones = {}) {
     ...opciones,
     headers: opciones.body && !(opciones.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
   });
+  if (r.status === 401 && !ruta.startsWith('/api/acceso/')) { location.reload(); throw new Error('Sesión caducada'); }  // M11: vuelve a la pantalla de entrada
   if (!r.ok) {
     let detalle = r.statusText;
     try { detalle = (await r.json()).detail || detalle; } catch { detalle = (await r.text().catch(() => '')) || detalle; }
@@ -544,7 +545,8 @@ function conectar() {
       ok(ws);
     };
     ws.onerror = () => mal(new Error('No se pudo conectar con el servidor de ' + E.ajustes.nombre));
-    ws.onclose = () => {
+    ws.onclose = ev => {
+      if (ev.code === 4401) { location.reload(); return; }  // M11: sin sesión válida → pantalla de entrada
       if (E.ws === ws) E.ws = null;
       if (E.cerrandoAdrede) return;
       // El turno sigue en el servidor: se reconecta y la suscripción repite lo que falte.
@@ -1085,6 +1087,114 @@ function pintarAjustes() {
   f.tts_velocidad.value = E.ajustes.tts_velocidad;
   $('#tts-vel-txt').textContent = `${E.ajustes.tts_velocidad > 0 ? '+' : ''}${E.ajustes.tts_velocidad} %`;
   cargarVocesTts();
+  pintarRemoto().catch(e => aviso(e.message, 'error'));
+}
+
+// ---------- M11 acceso desde la red y M12 bot de Telegram ----------
+const lineas = t => t.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+
+async function pintarRemoto() {
+  const yo = await api('/api/acceso/yo');
+  $('#acceso-solo-equipo').hidden = yo.local;
+  $('#form-acceso').hidden = !yo.local;
+  $('#form-telegram').hidden = !yo.local;
+  $$('.remoto-titulo')[1].hidden = !yo.local;
+  if (!yo.local) return;
+  pintarAcceso(await api('/api/acceso'));
+  pintarTelegram(await api('/api/telegram'));
+}
+
+function pintarAcceso(a) {
+  const f = $('#form-acceso');
+  f.activo.checked = a.activo;
+  f.usuario.value = a.usuario;
+  f.contrasena.value = '';
+  f.contrasena.placeholder = a.configurado ? 'vacío: conserva la actual' : 'sin contraseña: nadie puede entrar desde la red';
+  f.permitidas.value = a.permitidas.join('\n');
+  f.bloqueadas.value = a.bloqueadas.join('\n');
+  f.hosts_extra.value = a.hosts_extra.join('\n');
+  $('#acceso-escucha').textContent = a.escucha_lan ? '· escuchando en la red' : '· solo en este equipo';
+  const reiniciar = a.reiniciar ? ' Cierra y abre ClaudioUI para que el cambio de escucha tenga efecto.' : '';
+  $('#acceso-dirs').textContent = (a.escucha_lan && a.direcciones.length ? `Desde otro equipo: ${a.direcciones.join(' · ')}` : '') + reiniciar;
+  const acc = ip => `<button type="button" data-ip="${esc(ip)}" data-a="bloquear">Bloquear</button>
+    <button type="button" data-ip="${esc(ip)}" data-a="desbloquear">Desbloquear</button>
+    <button type="button" data-ip="${esc(ip)}" data-a="permitir_solo">Permitir solo esta IP</button>
+    <button type="button" data-ip="${esc(ip)}" data-a="quitar_permiso">Quitar permiso</button>`;
+  $('#acceso-intentos').innerHTML = a.intentos.length
+    ? '<tr><th>Fecha</th><th>IP</th><th>Usuario</th><th>Resultado</th><th></th></tr>' + a.intentos.map(i =>
+      `<tr><td>${esc(i.fecha)}</td><td>${esc(i.ip)}</td><td>${esc(i.usuario)}</td><td>${esc(i.resultado)}</td><td>${acc(i.ip)}</td></tr>`).join('')
+    : '<tr><td>Sin intentos.</td></tr>';
+  $$('#acceso-intentos button').forEach(b => b.onclick = conError(async () => {
+    pintarAcceso(await api('/api/acceso/ip', { method: 'POST', body: JSON.stringify({ accion: b.dataset.a, ip: b.dataset.ip }) }));
+    aviso('Hecho');
+  }));
+}
+
+function pintarTelegram(t) {
+  const f = $('#form-telegram');
+  f.activo.checked = t.activo;
+  f.token.value = '';
+  f.token.placeholder = t.configurado ? 'guardado (vacío: lo conserva)' : 'pega aquí el token';
+  $('#tg-token-info').textContent = t.configurado ? 'Hay un token guardado. No se muestra nunca.' : 'Sin token.';
+  f.ids.value = t.ids.join('\n');
+  f.modelo.innerHTML = '<option value="">El general</option>' + E.modelos.map(m => `<option value="${m.id}">${esc(m.nombre)}</option>`).join('');
+  f.modelo.value = t.modelo || '';
+  $('#tg-estado').textContent = t.en_marcha ? '· en marcha' : '· parado' + (t.error ? ` · último error: ${t.error}` : '');
+  const btn = $('#tg-prueba');
+  btn.disabled = t.prueba_restante > 0;
+  if (t.prueba_restante > 0) setTimeout(() => { btn.disabled = false; }, t.prueba_restante * 1000);
+  $('#tg-chats').innerHTML = t.ids.map(id => `<div>Chat ${id}
+    ${t.chats[id] ? `<button type="button" data-conv="${esc(t.chats[id])}">Ver conversación</button>` : ''}
+    <button type="button" data-id="${id}" data-a="desautorizar">Desautorizar</button></div>`).join('');
+  $('#tg-intentos').innerHTML = t.intentos.length
+    ? '<tr><th>Fecha</th><th>Nombre</th><th>@usuario</th><th>ID</th><th>Primeras palabras</th><th></th></tr>' + t.intentos.map(i =>
+      `<tr><td>${esc(i.fecha)}</td><td>${esc(i.nombre)}</td><td>${esc(i.usuario)}</td><td>${i.id}</td><td>${esc(i.texto)}</td>
+       <td><button type="button" data-id="${i.id}" data-a="autorizar">Autorizar</button>
+       <button type="button" data-id="${i.id}" data-a="rechazar">Rechazar</button></td></tr>`).join('')
+    : '<tr><td>Sin intentos.</td></tr>';
+  $$('#tg-chats button[data-a], #tg-intentos button').forEach(b => b.onclick = conError(async () => {
+    pintarTelegram(await api('/api/telegram/chat', { method: 'POST', body: JSON.stringify({ accion: b.dataset.a, id: b.dataset.id }) }));
+    aviso('Hecho');
+  }));
+  $$('#tg-chats button[data-conv]').forEach(b => b.onclick = () => abrirConversacion(b.dataset.conv));
+}
+
+function eventosRemoto() {
+  $('#form-acceso').onsubmit = conError(async e => {
+    e.preventDefault();
+    const f = e.target;
+    const d = { activo: f.activo.checked, usuario: f.usuario.value, permitidas: lineas(f.permitidas.value),
+      bloqueadas: lineas(f.bloqueadas.value), hosts_extra: lineas(f.hosts_extra.value) };
+    if (f.contrasena.value) d.contrasena = f.contrasena.value;
+    pintarAcceso(await api('/api/acceso', { method: 'PUT', body: JSON.stringify(d) }));
+    aviso('Acceso guardado');
+  });
+  $('#acceso-cerrar-todas').onclick = conError(async () => {
+    await api('/api/acceso/cerrar-todas', { method: 'POST' });
+    aviso('Todas las sesiones de la red cerradas');
+  });
+  $('#acceso-salir').onclick = conError(async () => {
+    await api('/api/acceso/salir', { method: 'POST' });
+    location.reload();
+  });
+  $('#form-telegram').onsubmit = conError(async e => {
+    e.preventDefault();
+    const f = e.target;
+    const d = { activo: f.activo.checked, ids: lineas(f.ids.value), modelo: f.modelo.value };
+    if (f.token.value.trim()) d.token = f.token.value.trim();
+    const t = await api('/api/telegram', { method: 'PUT', body: JSON.stringify(d) });
+    pintarTelegram(t);
+    aviso(t.recargado ? 'Bot guardado y recargado' : 'Sin cambios en el bot');
+  });
+  $('#tg-prueba').onclick = conError(async () => {
+    $('#tg-prueba').disabled = true;
+    try {
+      await api('/api/telegram/prueba', { method: 'POST' });
+      aviso('Prueba enviada al primer ID');
+    } finally {
+      pintarTelegram(await api('/api/telegram'));
+    }
+  });
 }
 
 async function cargarVocesTts() {
@@ -1694,7 +1804,8 @@ function eventos() {
     $('#dlg-elegir-skills').close();
     await cargarSkills();
   });
-  $('#form-ajustes').tts_velocidad.oninput = e => { const v = +e.target.value; $('#tts-vel-txt').textContent = `${v > 0 ? '+' : ''}${v} %`; };
+  eventosRemoto();
+  $('#form-ajustes').tts_velocidad.oninput =e => { const v = +e.target.value; $('#tts-vel-txt').textContent = `${v > 0 ? '+' : ''}${v} %`; };
   $('#tts-probar').onclick = e => {
     const f = $('#form-ajustes');
     leerEnVoz(e.currentTarget, `Hola, soy ${E.ajustes.nombre}. Así sonarán mis respuestas.`, { voz: f.tts_voz.value, velocidad: +f.tts_velocidad.value });
@@ -1752,6 +1863,67 @@ function aplicarNombre() {
 }
 
 // ---------- arranque ----------
+// ---------- paneles plegables y grafo de memoria (kit v3.7, M4) ----------
+function leerPlegados() {
+  try { return JSON.parse(localStorage.getItem('claudio-plegados') || '{}'); } catch { return {}; }
+}
+
+function plegarPanel(panel, plegado) {
+  panel.classList.toggle('plegado', plegado);
+  const p = leerPlegados(); p[panel.dataset.panel] = plegado;
+  try { localStorage.setItem('claudio-plegados', JSON.stringify(p)); } catch { /* sin almacenamiento: solo esta sesión */ }
+  if (panel.dataset.panel === 'memoria') grafoMini(!plegado);
+}
+
+function paneles() {
+  const p = leerPlegados();
+  $$('.panel.plegable').forEach(panel => {
+    panel.classList.toggle('plegado', !!p[panel.dataset.panel]);
+    panel.querySelector('.cab-panel').addEventListener('click', e => {
+      if (e.target.closest('button, .info')) return;  // los botones de la cabecera hacen lo suyo
+      plegarPanel(panel, !panel.classList.contains('plegado'));
+    });
+  });
+}
+
+// La miniatura solo existe mientras se ve: se descarga al plegar el panel o al abrir la grande.
+function grafoMini(mostrar) {
+  const caja = $('#grafo-mini-caja');
+  if (!mostrar) { caja.replaceChildren(); return; }
+  if (caja.firstChild) return;
+  const f = document.createElement('iframe');
+  f.src = '/grafo/?mini=1'; f.title = 'Grafo de memoria (miniatura)';
+  caja.append(f);
+}
+
+function grafoAbrir() {
+  grafoMini(false);
+  const g = $('#grafo-completo');
+  const f = document.createElement('iframe');
+  f.src = '/grafo/'; f.title = 'Grafo de memoria';
+  g.append(f); g.hidden = false;
+}
+
+function grafoCerrar() {
+  const g = $('#grafo-completo');
+  if (g.hidden) return;
+  g.querySelector('iframe')?.remove(); g.hidden = true;
+  if (!$('#panel-memoria').classList.contains('plegado')) grafoMini(true);
+}
+
+async function grafoMemoria() {
+  const r = await fetch('/grafo/datos.json', { cache: 'no-store' });
+  if (r.status === 404) return;  // M10 no instalado o sin índice: el panel no aparece
+  if (!r.ok) throw new Error(`grafo de memoria: HTTP ${r.status}`);
+  $('#panel-memoria').hidden = false;
+  if (!$('#panel-memoria').classList.contains('plegado')) grafoMini(true);
+  window.addEventListener('message', e => {
+    if (e.origin === location.origin && e.data && e.data.grafo === 'abrir') grafoAbrir();
+  });
+  $('#grafo-cerrar').onclick = grafoCerrar;
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') grafoCerrar(); });
+}
+
 (async function iniciar() {
   pintarIconos();
   try {
@@ -1764,6 +1936,8 @@ function aplicarNombre() {
   aplicarNombre();
   pintarSelectorModelos(E.ajustes.modelo);
   eventos();
+  paneles();
+  grafoMemoria().catch(e => aviso(e.message, 'error'));
   modoEnviar(false);
   await Promise.all([cargarPersonalidades(), cargarSkills(), cargarConversaciones(), cargarArbol(), sondearSistema(), sondearLimites(),
     cargarCuentas().catch(e => aviso('No se pudieron leer las cuentas de Claude: ' + e.message, 'error'))]);

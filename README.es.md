@@ -4,7 +4,7 @@
 
 Interfaz de escritorio para Windows del kit **[Claudio](https://github.com/golosw/Claudio)** de golosw: un asistente sobre Claude Code con reglas, memoria, agentes y skills. Esta versión empaqueta la interfaz como un `.exe` y añade un instalador que deja todo listo sin permisos de administrador.
 
-- **Versión del kit incluida:** v3.6 (ver [`KIT_VERSION`](KIT_VERSION)).
+- **Versión del kit incluida:** v3.7 (ver [`KIT_VERSION`](KIT_VERSION)).
 - **Conversaciones en paralelo:** varias conversaciones pueden trabajar a la vez, cada una con su propio proceso de Claude Code. El tope se fija en Ajustes («Conversaciones en paralelo») o se calcula solo según la memoria libre.
 - El kit y Claude Code se actualizan desde la propia interfaz; la interfaz se actualiza instalando una versión nueva de este repositorio.
 

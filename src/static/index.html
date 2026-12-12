@@ -115,25 +115,68 @@
         <div class="fila-botones"><button class="primario">Guardar</button><span id="ajustes-estado"></span></div>
       </form>
       <div id="info-claude" class="sub"></div>
+
+      <h2 class="remoto-titulo">Acceso desde la red local</h2>
+      <div id="acceso-solo-equipo" class="sub" hidden>Estás entrando desde la red: esto solo se cambia en el propio equipo.
+        <div class="fila-botones"><button type="button" id="acceso-salir">Cerrar sesión</button></div></div>
+      <form id="form-acceso" class="formulario" hidden autocomplete="off">
+        <small>Abre esta interfaz a los equipos de tu red (casa, oficina) con usuario y contraseña. Es una excepción a «solo
+          loopback»: cualquier equipo de la red puede llegar a la pantalla de entrada. Nunca en redes públicas.</small>
+        <label class="fila-check"><input type="checkbox" name="activo"> Activado <span id="acceso-escucha" class="sub"></span></label>
+        <label>Usuario<input name="usuario" maxlength="60" autocomplete="off"></label>
+        <label>Contraseña<input name="contrasena" type="password" autocomplete="new-password" placeholder="vacío: conserva la actual">
+          <small>Mínimo 10 caracteres. Cambiarla cierra todas las sesiones abiertas.</small></label>
+        <label>IPs permitidas (IP o CIDR, una por línea)<textarea name="permitidas" rows="2" placeholder="vacío: cualquier equipo de la red"></textarea></label>
+        <label>IPs bloqueadas<textarea name="bloqueadas" rows="2"></textarea><small>Las bloqueadas ganan a todo.</small></label>
+        <label>Nombres de equipo extra (Host)<textarea name="hosts_extra" rows="2" placeholder="p. ej. mipc.lan"></textarea></label>
+        <div class="fila-botones"><button class="primario">Guardar acceso</button>
+          <button type="button" id="acceso-cerrar-todas">Cerrar todas las sesiones</button></div>
+        <div id="acceso-dirs" class="sub"></div>
+        <details><summary>Últimos intentos de entrada</summary><table class="tabla-remoto" id="acceso-intentos"></table></details>
+      </form>
+
+      <h2 class="remoto-titulo">Bot de Telegram</h2>
+      <form id="form-telegram" class="formulario" hidden autocomplete="off">
+        <small>Habla con el asistente desde el móvil sin abrir puertos. <b>Lo que escribas y lo que responda pasa por los
+          servidores de Telegram.</b> Los permisos se aprueban aquí, en el equipo.</small>
+        <label class="fila-check"><input type="checkbox" name="activo"> Activado <span id="tg-estado" class="sub"></span></label>
+        <label>Token del bot (de BotFather)<input name="token" type="password" autocomplete="off">
+          <small id="tg-token-info"></small></label>
+        <label>IDs de chat permitidos (uno por línea)<textarea name="ids" rows="2"></textarea>
+          <small>Escribe <code>/id</code> al bot para saber el tuyo.</small></label>
+        <label>Modelo del bot<select name="modelo"></select></label>
+        <div class="fila-botones"><button class="primario">Guardar bot</button>
+          <button type="button" id="tg-prueba">Enviar prueba</button></div>
+        <div id="tg-chats" class="sub"></div>
+        <details><summary>Intentos sin autorizar</summary><table class="tabla-remoto" id="tg-intentos"></table></details>
+      </form>
     </section>
   </main>
 
   <!-- Columna derecha -->
   <aside id="derecha">
-    <div class="tarjeta panel">
+    <div class="tarjeta panel plegable" data-panel="personalidades">
       <div class="cab-panel"><i data-ico="personas"></i><h2>Personalidades</h2>
         <span class="info" title="Elige con quién hablas. La personalidad se aplica desde el siguiente mensaje."><i data-ico="info"></i></span></div>
       <div id="lista-pers"></div>
       <button id="crear-pers" class="contorno"><i data-ico="mas"></i>Crear personalidad</button>
     </div>
-    <div class="tarjeta panel crece">
+    <div class="tarjeta panel crece plegable" data-panel="proyectos">
       <div class="cab-panel"><i data-ico="carpeta"></i><h2>Proyectos</h2>
         <button id="ordenar-arbol" class="ico-btn" title="Ordenar: evaluar la carpeta y agrupar proyectos y versiones"><i data-ico="ordenar"></i></button>
         <button id="refrescar-arbol" class="ico-btn" title="Refrescar"><i data-ico="refrescar"></i></button></div>
       <div id="arbol"></div>
       <div class="pie-arbol">Raíz: <i data-ico="carpeta"></i><span id="raiz-nombre"></span></div>
     </div>
+    <div class="tarjeta panel plegable" data-panel="memoria" id="panel-memoria" hidden>
+      <div class="cab-panel"><i data-ico="cerebro"></i><h2>Memoria</h2>
+        <span class="info" title="Grafo del vault de memoria (M10). Pulsa la miniatura para verlo en grande."><i data-ico="info"></i></span></div>
+      <div id="grafo-mini-caja"></div>
+    </div>
   </aside>
+  <div id="grafo-completo" hidden>
+    <button id="grafo-cerrar" class="primario"><i data-ico="x"></i>Cerrar</button>
+  </div>
 </div>
 
 <dialog id="dlg-archivo" class="dialogo grande">
